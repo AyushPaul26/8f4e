@@ -104,11 +104,17 @@ entryEnd`);
 	}
 });
 
-test('scrolls the directory picker at the block edge and saves the selected file URL', async () => {
+const trackCases = [
+	{ name: 'saves the last file from a small catalog', count: 10, selectedIndex: 9, row: 4, pageBack: false },
+	{ name: 'reaches a skipped entry in a large catalog', count: 1000, selectedIndex: 5, row: 0, pageBack: false },
+	{ name: 'pages back from the second page to the first', count: 1000, selectedIndex: 0, row: 0, pageBack: true },
+];
+
+test.each(trackCases)('$name', async ({ count, selectedIndex, row, pageBack }) => {
 	const directory = 'https://example.com/samples/';
 	const directUrl = 'https://example.com/direct.pcm';
-	const files = Array.from({ length: 10 }, (_, index) => ({ path: `sample-${index}.pcm` }));
-	const selectedUrl = `${directory}${files.at(-1)!.path}`;
+	const files = Array.from({ length: count }, (_, index) => ({ path: `sample-${index}.pcm` }));
+	const selectedUrl = `${directory}${files[selectedIndex].path}`;
 	const project = parseProjectSource(`8f4e/v1
 note config
 ; @pos 4 2
@@ -163,14 +169,21 @@ entryEnd`);
 		await userEvent.click(canvas, { position: { x: blockRight - vGrid, y: bottomRow } });
 		expect(block.focus).toMatchObject({ kind: 'gap', focusTarget: gap.focusTarget });
 
-		await userEvent.click(canvas, { position: { x: blockRight - 3 * vGrid, y: bottomRow } });
-		await expect.poll(() => resolveConfigValue(state, '', 'bin.sample')).toEqual(Uint8Array.of(2, 255));
+		if (pageBack) {
+			const firstTrackPixel = block.y - state.viewport.y + (gap.startGridRow + 1) * hGrid;
+			await userEvent.click(canvas, { position: { x: blockRight - vGrid, y: firstTrackPixel } });
+		}
+
+		await userEvent.click(canvas, { position: { x: blockRight - 3 * vGrid, y: bottomRow - (4 - row) * hGrid } });
 		expect(serializeToProject(state).notes.find(note => note.code[0] === 'note config')?.code).toContain(
 			`; @load bin.sample ${selectedUrl} browse`
 		);
 		expect(block.gaps).toMatchObject([{ sourceLineIndex: 4, heightInRows: 6 }]);
-		editor.renderFrame();
-		await expect(canvas).toMatchScreenshot('directory-file-picker');
+		await expect.poll(() => resolveConfigValue(state, '', 'bin.sample')).toEqual(Uint8Array.of(2, 255));
+		if (count === 10) {
+			editor.renderFrame();
+			await expect(canvas).toMatchScreenshot('directory-file-picker');
+		}
 	} finally {
 		editor?.dispose();
 		canvas.remove();

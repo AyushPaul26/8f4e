@@ -146,12 +146,18 @@ export function installLoadPicker(
 					? Math.max(hGrid, Math.round((fileAreaHeight * visibleRows) / picker.files.length))
 					: fileAreaHeight;
 			const travel = fileAreaHeight - thumbHeight;
+			const proportionalTop = Math.round((picker.firstRow / Math.max(1, scrollRange)) * travel);
+			// Keep a track click target in both directions while more rows remain.
+			const top =
+				travel > 1 && picker.firstRow > 0 && picker.firstRow < scrollRange
+					? Math.min(travel - 1, Math.max(1, proportionalTop))
+					: proportionalTop;
 			const scrollbar =
 				scrollRange > 0 && travel > 0
 					? {
 							x: width - scrollbarWidth,
 							width: scrollbarWidth,
-							top: Math.round((picker.firstRow / scrollRange) * travel),
+							top,
 							height: thumbHeight,
 							travel,
 						}
@@ -268,22 +274,26 @@ export function installLoadPicker(
 	};
 
 	type Gesture = { block: EditorCodeBlock; picker: Picker } & (
-		| { grabOffset: number; lastY: number }
-		| { path?: string }
+		| { kind: 'thumb'; grabOffset: number; lastY: number }
+		| { kind: 'track' }
+		| { kind: 'row'; path?: string }
 	);
 	let gesture: Gesture | undefined;
 	const reset = () => {
 		gesture = undefined;
 	};
-	const scroll = (block: EditorCodeBlock, picker: Picker, y: number, grabOffset: number) => {
-		const scrollbar = picker.bounds?.scrollbar;
-		if (!scrollbar) return;
-		const fraction = Math.min(1, Math.max(0, (y - state.viewport.hGrid - grabOffset) / scrollbar.travel));
-		const firstRow = Math.round(fraction * maxFirstRow(picker));
+	const scrollToRow = (block: EditorCodeBlock, picker: Picker, requestedRow: number) => {
+		const firstRow = Math.min(maxFirstRow(picker), Math.max(0, requestedRow));
 		if (firstRow === picker.firstRow) return;
 		picker.firstRow = firstRow;
 		picker.cursor = Math.min(firstRow + fileRows(picker) - 1, Math.max(firstRow, picker.cursor));
 		prepareGeometry(block);
+	};
+	const scrollThumb = (block: EditorCodeBlock, picker: Picker, y: number, grabOffset: number) => {
+		const scrollbar = picker.bounds?.scrollbar;
+		if (!scrollbar) return;
+		const fraction = (y - state.viewport.hGrid - grabOffset) / scrollbar.travel;
+		scrollToRow(block, picker, Math.round(fraction * maxFirstRow(picker)));
 	};
 	const hit = (picker: Picker, x: number, y: number) => {
 		const bounds = picker.bounds;
@@ -309,13 +319,16 @@ export function installLoadPicker(
 		const fileAreaY = localY - state.viewport.hGrid;
 		if (thumb && x - bounds.x >= thumb.x && fileAreaY >= 0 && fileAreaY < bounds.fileAreaHeight) {
 			const thumbY = fileAreaY - thumb.top;
-			const onThumb = thumbY >= 0 && thumbY < thumb.height;
-			const grabOffset = onThumb ? thumbY : thumb.height / 2;
-			gesture = { block, picker, grabOffset, lastY: localY };
-			if (!onThumb) scroll(block, picker, localY, grabOffset);
+			if (thumbY >= 0 && thumbY < thumb.height) {
+				gesture = { kind: 'thumb', block, picker, grabOffset: thumbY, lastY: localY };
+			} else {
+				gesture = { kind: 'track', block, picker };
+				const step = fileRows(picker) * (thumbY < 0 ? -1 : 1);
+				scrollToRow(block, picker, picker.firstRow + step);
+			}
 		} else {
 			const path = hitFile(picker, x, y);
-			if (path !== undefined || picker.status === 'failed') gesture = { block, picker, path };
+			if (path !== undefined || picker.status === 'failed') gesture = { kind: 'row', block, picker, path };
 		}
 	};
 	const onPointerMove = (event: InternalPointerEvent) => {
@@ -326,11 +339,11 @@ export function installLoadPicker(
 		const bounds = picker.bounds;
 		if (!bounds || !pickers.get(block)?.includes(picker) || !state.project.activeLevel.blocks.includes(block))
 			return reset();
-		if ('grabOffset' in gesture) {
+		if (gesture.kind === 'thumb') {
 			const y = event.y + state.viewport.y - block.y - bounds.y;
 			if (y !== gesture.lastY) {
 				gesture.lastY = y;
-				scroll(block, picker, y, gesture.grabOffset);
+				scrollThumb(block, picker, y, gesture.grabOffset);
 			}
 		}
 	};
@@ -340,7 +353,7 @@ export function installLoadPicker(
 		reset();
 		event.stopPropagation = true;
 		if (
-			'grabOffset' in action ||
+			action.kind !== 'row' ||
 			!state.project.activeLevel.blocks.includes(block) ||
 			!pickers.get(block)?.includes(picker)
 		)

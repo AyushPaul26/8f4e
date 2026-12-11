@@ -19,7 +19,8 @@ lists its containing directory. A directory URL ending in `/` starts the picker 
 The picker reads `index.json` from the directory. Publish a `files` array with paths relative to that
 directory. Labels are optional and used for display. If the index returns HTTP 404 or 410, the picker
 shows an empty list. The picker spans the code area, with a scrollbar at the right edge of the block
-when the list overflows.
+when the list overflows. Drag the thumb to move quickly, or click or tap above or below it
+to scroll one page at a time.
 
 ```json
 {
